@@ -10,6 +10,9 @@ import net.dv8tion.jda.api.EmbedBuilder;
 import net.dv8tion.jda.api.entities.Guild;
 import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.entities.MessageEmbed;
+import net.dv8tion.jda.api.entities.MessageHistory;
+import net.dv8tion.jda.api.entities.MessageReference;
+import net.dv8tion.jda.api.entities.MessageType;
 import net.dv8tion.jda.api.entities.channel.concrete.ThreadChannel;
 import net.dv8tion.jda.api.components.actionrow.ActionRow;
 import net.dv8tion.jda.api.components.buttons.Button;
@@ -75,8 +78,8 @@ public class EventSignUpService {
         );
     }
 
-    // Re-post the sign-up message at the bottom of the thread as a plain message,
-    // pin the new copy, then delete the old one. Mirrors the EventPromo bump.
+    // Re-post the sign-up message at the bottom of the thread as a plain message, delete the
+    // old copy and its pin notification, then pin the new copy. Mirrors the EventPromo bump.
     // Returns true when a bump was requested, false when the event is ineligible
     // (not found, no form, already past, or thread missing).
     public boolean bumpSignUpMessage(String postId, Guild guild) {
@@ -96,27 +99,24 @@ public class EventSignUpService {
         thread.sendMessageEmbeds(embed)
                 .addComponents(buildSignUpActionRow(postId))
                 .queue(newMsg -> {
-                    newMsg.pin().queue(
-                            null,
-                            failure -> log.warn("Failed to pin bumped sign-up form for {}: {}",
-                                    postId, failure.getMessage()));
                     event.setSignUpMsgId(newMsg.getId());
                     event.setUpdatedOn(LocalDateTime.now());
                     eventRepository.save(event);
-                    // Delete by id: fetching the old message isn't needed, and it may already
-                    // have been removed by hand (UNKNOWN_MESSAGE is expected and harmless).
-                    thread.deleteMessageById(oldMsgId).queue(
-                            null,
+                    // Scan for the old form's pin notice before pinning the new form, so the
+                    // new notice cannot exist during the scan. Only notices referencing
+                    // oldMsgId are removed.
+                    thread.getHistoryAfter(oldMsgId, 25).queue(
+                            history -> {
+                                deleteOldPinNotice(history, oldMsgId);
+                                deleteOldForm(thread, postId, oldMsgId);
+                                pinNewForm(newMsg, postId);
+                            },
                             failure -> {
-                                if (failure instanceof ErrorResponseException ex
-                                        && ex.getErrorResponse() == ErrorResponse.UNKNOWN_MESSAGE) {
-                                    log.debug("Old sign-up form for {} was already deleted", postId);
-                                } else {
-                                    log.warn("Failed to delete old sign-up form for {}: {}",
-                                            postId, failure.getMessage());
-                                }
+                                log.debug("Could not scan for the old pin notification of {}: {}",
+                                        postId, failure.getMessage());
+                                deleteOldForm(thread, postId, oldMsgId);
+                                pinNewForm(newMsg, postId);
                             });
-                    log.info("Bumped sign-up form for postId : {}, messageId : {}", postId, newMsg.getId());
                 }, failure -> log.warn("Failed to bump sign-up form for {}: {}", postId, failure.getMessage()));
         return true;
     }
@@ -128,6 +128,44 @@ public class EventSignUpService {
             if (bumpSignUpMessage(event.getPostId(), guild)) bumped++;
         }
         log.info("Requested bump for {} of {} managed sign-up form(s)", bumped, managedEvents.size());
+    }
+
+    // Deletes the pin notice that announced the old form. The notice references the pinned
+    // message id, so only the old form's notice can match.
+    private void deleteOldPinNotice(MessageHistory history, String oldMsgId) {
+        for (Message message : history.getRetrievedHistory()) {
+            if (message.getType() != MessageType.CHANNEL_PINNED_ADD) continue;
+            MessageReference reference = message.getMessageReference();
+            if (reference != null && oldMsgId.equals(reference.getMessageId())) {
+                message.delete().queue(
+                        null,
+                        failure -> log.debug("Old pin notification for {} was already deleted: {}",
+                                oldMsgId, failure.getMessage()));
+            }
+        }
+    }
+
+    private void pinNewForm(Message newMsg, String postId) {
+        newMsg.pin().queue(
+                null,
+                failure -> log.warn("Failed to pin bumped sign-up form for {}: {}",
+                        postId, failure.getMessage()));
+        log.info("Bumped sign-up form for postId : {}, messageId : {}", postId, newMsg.getId());
+    }
+
+    // Delete by id: fetching the old message isn't needed, and it may already have been
+    // removed by hand (UNKNOWN_MESSAGE is expected and harmless).
+    private void deleteOldForm(ThreadChannel thread, String postId, String oldMsgId) {
+        thread.deleteMessageById(oldMsgId).queue(
+                null,
+                failure -> {
+                    if (failure instanceof ErrorResponseException ex
+                            && ex.getErrorResponse() == ErrorResponse.UNKNOWN_MESSAGE) {
+                        log.debug("Old sign-up form for {} was already deleted", postId);
+                    } else {
+                        log.warn("Failed to delete old sign-up form for {}: {}", postId, failure.getMessage());
+                    }
+                });
     }
 
     public List<EventAttendanceEntity> getUserSlots(String postId, String userId) {

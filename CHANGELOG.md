@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.6.8] - 2026-12-22
+- [Event Sign Up] - Remove the old pin notification when the daily bump replaces a sign-up form
+
 ## [2.6.7] - 2026-12-22
 - [Event extraction] - Update GPT model from GPT-4.1 to GPT-6 Luna (openai-java 4.114.0)
 - [Event extraction] - Use current date when inferring event year so year-end events posted for next year are parsed correctly
