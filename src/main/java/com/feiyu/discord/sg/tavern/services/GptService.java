@@ -19,6 +19,7 @@ import net.dv8tion.jda.api.entities.Message;
 import net.dv8tion.jda.api.entities.User;
 import org.springframework.stereotype.Service;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -60,7 +61,7 @@ public class GptService {
                 .build();
         
         StructuredChatCompletionCreateParams<GptEventResponseList> params = ChatCompletionCreateParams.builder()
-                .model(ChatModel.GPT_4_1)
+                .model(ChatModel.GPT_6_LUNA)
                 .responseFormat(GptEventResponseList.class)
                 .addSystemMessage("""
                             Extract event data from each line. Multiple lines in one message.
@@ -72,8 +73,8 @@ public class GptService {
                             - Do not repeat Event Name in Event Location
                             - Each line only refers to ONE event, if multiple events detected return the earlier one
                             - Event Datetime MUST be formated to "yyyy-MM-ddTHH:mm:ss" ISO-8601 format for parsing
-                            - Reference Year 2026. infer using this reference if message doesn't contain year.
-                        """)
+                            - Today's date is %s (yyyy-MM-dd). If the message doesn't contain a year, infer the year so the date is the next upcoming occurrence from today; if that month and day has already passed this year, use next year.
+                        """.formatted(LocalDate.now()))
                 .addUserMessage(userMessage)
                 .build();
         
